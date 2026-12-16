@@ -25,9 +25,8 @@ struct first_type<T, Ts...> {
 
 // Calls idxmap with (integral_constant<i>, V::size()) when that is well-formed,
 // otherwise with just (integral_constant<i>), as required by [simd.permute.static].
-template<simd_size_type I, class V, class IdxMap>
-consteval simd_size_type static_source_index(const IdxMap& idxmap) {
-    using IC = std::integral_constant<simd_size_type, I>;
+template<class V, class IdxMap, class IC>
+constexpr auto invoke_static_idxmap(IdxMap& idxmap) {
     if constexpr (requires {
                       { idxmap(IC{}, V::size) } -> std::convertible_to<simd_size_type>;
                   }) {
@@ -38,9 +37,32 @@ consteval simd_size_type static_source_index(const IdxMap& idxmap) {
         return static_cast<simd_size_type>(idxmap(IC{}));
     } else {
         static_assert(sizeof(V) == 0, "static permute index map is not invocable");
-        return 0;
+        return simd_size_type(0);
     }
 }
+
+// Stateless index maps can be reconstructed from their type, which lets older
+// compilers (GCC 13, Clang 18, ...) accept the index map in a constant
+// expression without having to treat the function parameter as constant.
+template<simd_size_type I, class V, class IdxMap>
+consteval simd_size_type static_source_index_type() {
+    using IC = std::integral_constant<simd_size_type, I>;
+    IdxMap map{};
+    return invoke_static_idxmap<V, IdxMap, IC>(map);
+}
+
+// Stateful index maps are evaluated through the actual parameter; this is
+// accepted by newer GCC/Clang implementations.
+template<simd_size_type I, class V, class IdxMap>
+consteval simd_size_type static_source_index(const IdxMap& idxmap) {
+    using IC = std::integral_constant<simd_size_type, I>;
+    return invoke_static_idxmap<V, const IdxMap, IC>(idxmap);
+}
+
+template<class IdxMap>
+inline constexpr bool is_stateless_idxmap_v =
+    std::is_empty_v<std::remove_cvref_t<IdxMap>> &&
+    std::is_default_constructible_v<std::remove_cvref_t<IdxMap>>;
 
 template<class V, class IdxMap>
 constexpr typename V::value_type static_permute_lane(const V& v, IdxMap& idxmap,
@@ -65,7 +87,13 @@ constexpr auto permute(const V& v, IdxMap&& idxmap)
     using R = resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V>;
     return R([&](auto ic) {
         constexpr simd_size_type i = decltype(ic)::value;
-        constexpr simd_size_type src = detail::static_source_index<i, V>(idxmap);
+        constexpr simd_size_type src = [&] {
+            if constexpr (detail::is_stateless_idxmap_v<IdxMap>) {
+                return detail::static_source_index_type<i, V, std::remove_cvref_t<IdxMap>>();
+            } else {
+                return detail::static_source_index<i, V>(idxmap);
+            }
+        }();
         if constexpr (src == zero_element) {
             return typename V::value_type{};
         } else if constexpr (src == uninit_element) {
