@@ -64,16 +64,6 @@ inline constexpr bool is_stateless_idxmap_v =
     std::is_empty_v<std::remove_cvref_t<IdxMap>> &&
     std::is_default_constructible_v<std::remove_cvref_t<IdxMap>>;
 
-template<class V, class IdxMap>
-constexpr typename V::value_type static_permute_lane(const V& v, IdxMap& idxmap,
-                                                     simd_size_type i) {
-    // Never called; actual dispatch happens in the constexpr lambda below.
-    (void)v;
-    (void)idxmap;
-    (void)i;
-    return typename V::value_type{};
-}
-
 } // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -82,8 +72,8 @@ constexpr typename V::value_type static_permute_lane(const V& v, IdxMap& idxmap,
 template<simd_size_type N = 0, class V, class IdxMap>
     requires ((simd_vec_type<V> || simd_mask_type<V>) &&
               !simd_integral_vec<std::remove_cvref_t<IdxMap>>)
-constexpr auto permute(const V& v, IdxMap&& idxmap)
-    -> resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V> {
+constexpr resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V>
+permute(const V& v, IdxMap&& idxmap) {
     using R = resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V>;
     using M = std::remove_cvref_t<IdxMap>;
     if constexpr (detail::is_stateless_idxmap_v<IdxMap>) {
