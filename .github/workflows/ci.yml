@@ -135,3 +135,36 @@ jobs:
 
       - name: Run example under qemu
         run: qemu-aarch64 -L /usr/aarch64-linux-gnu build/cross/arm64/release/my-simd
+
+  windows:
+    name: windows / ${{ matrix.arch }} / msvc
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Show xmake version
+        run: xmake --version
+
+      - name: Configure
+        run: xmake f -c -y -m release -p windows -a ${{ matrix.arch }} --toolchain=msvc
+
+      - name: Build
+        run: xmake build -v
+
+      - name: Test
+        run: xmake test -v
+
+      - name: Run example
+        run: xmake run my-simd

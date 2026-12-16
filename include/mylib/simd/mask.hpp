@@ -33,7 +33,7 @@ constexpr typename M::storage_type build_mask_rt(Fn&& fn) noexcept {
     std::array<lane, M::padded> arr{};
     for (std::size_t i = 0; i < M::width; ++i)
         arr[i] = fn(i) ? lane(-1) : lane(0);
-    return std::bit_cast<typename M::storage_type>(arr);
+    return vector_from_array<typename M::storage_type>(arr);
 }
 
 template<class M, class Fn, std::size_t... I>
@@ -45,7 +45,7 @@ constexpr typename M::storage_type build_mask_ci_impl(Fn&& fn,
                      ? lane(-1)
                      : lane(0)),
      ...);
-    return std::bit_cast<typename M::storage_type>(arr);
+    return vector_from_array<typename M::storage_type>(arr);
 }
 
 template<class M, class Fn>
@@ -56,7 +56,7 @@ constexpr typename M::storage_type build_mask_ci(Fn&& fn) noexcept {
 template<class M>
 constexpr bool mask_lane(const M& m, std::size_t i) noexcept {
     using lane = typename M::lane_type;
-    auto arr = std::bit_cast<std::array<lane, M::padded>>(mask_access<M>::raw(m));
+    auto arr = vector_to_array<typename M::storage_type, lane, M::padded>(mask_access<M>::raw(m));
     return arr[i] != lane(0);
 }
 
@@ -129,7 +129,7 @@ public:
 
     // [simd.mask.unary]
     constexpr basic_mask operator!() const noexcept {
-        return from_storage(~detail::mask_access<basic_mask>::raw(*this));
+        return from_storage(detail::store_not(detail::mask_access<basic_mask>::raw(*this)));
     }
     constexpr basic_vec<mylib::integer_from<Bytes>, Abi> operator+() const noexcept;
     constexpr basic_vec<mylib::integer_from<Bytes>, Abi> operator-() const noexcept;
@@ -165,17 +165,17 @@ public:
     friend constexpr basic_mask operator&(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(ra & rb);
+        return from_storage(detail::store_bit_and(ra, rb));
     }
     friend constexpr basic_mask operator|(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(ra | rb);
+        return from_storage(detail::store_bit_or(ra, rb));
     }
     friend constexpr basic_mask operator^(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(ra ^ rb);
+        return from_storage(detail::store_bit_xor(ra, rb));
     }
 
     // [simd.mask.cassign]
@@ -196,32 +196,32 @@ public:
     friend constexpr basic_mask operator==(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(~(ra ^ rb));
+        return from_storage(detail::store_not(detail::store_bit_xor(ra, rb)));
     }
     friend constexpr basic_mask operator!=(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(ra ^ rb);
+        return from_storage(detail::store_bit_xor(ra, rb));
     }
     friend constexpr basic_mask operator<(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(~ra & rb);
+        return from_storage(detail::store_bit_and(detail::store_not(ra), rb));
     }
     friend constexpr basic_mask operator<=(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(~ra | rb);
+        return from_storage(detail::store_bit_or(detail::store_not(ra), rb));
     }
     friend constexpr basic_mask operator>(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(ra & ~rb);
+        return from_storage(detail::store_bit_and(ra, detail::store_not(rb)));
     }
     friend constexpr basic_mask operator>=(const basic_mask& a, const basic_mask& b) noexcept {
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage(ra | ~rb);
+        return from_storage(detail::store_bit_or(ra, detail::store_not(rb)));
     }
 
     // [simd.mask.cond]
@@ -230,14 +230,16 @@ public:
         const auto& rm = detail::mask_access<basic_mask>::raw(mask);
         const auto& ra = detail::mask_access<basic_mask>::raw(a);
         const auto& rb = detail::mask_access<basic_mask>::raw(b);
-        return from_storage((rm & ra) | (~rm & rb));
+        return from_storage(detail::store_bit_or(detail::store_bit_and(rm, ra),
+                                                 detail::store_bit_and(detail::store_not(rm), rb)));
     }
     friend constexpr basic_mask simd_select_impl(const basic_mask& mask, bool a, bool b) noexcept {
         const auto& rm = detail::mask_access<basic_mask>::raw(mask);
         using lane = lane_type;
         const auto ones = detail::splat<storage_type, lane, padded>(lane(-1));
-        return from_storage((rm & (a ? ones : storage_type{})) |
-                            (~rm & (b ? ones : storage_type{})));
+        return from_storage(detail::store_bit_or(
+            detail::store_bit_and(rm, a ? ones : storage_type{}),
+            detail::store_bit_and(detail::store_not(rm), b ? ones : storage_type{})));
     }
 
     template<class T0, class T1>

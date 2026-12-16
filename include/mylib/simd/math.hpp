@@ -535,12 +535,11 @@ template<simd_floating_point V>
 constexpr typename V::mask_type signbit(const V& x) noexcept {
     using T = typename V::value_type;
     using U = detail::float_bits_t<T>;
-    using US = detail::vector_t<U, V::padded>;
-    using MS = typename V::mask_type::storage_type;
-    US bits = std::bit_cast<US>(detail::vec_access<V>::raw(x));
-    US sign_mask = detail::splat<US, U, V::padded>(static_cast<U>(U(1) << (sizeof(T) * 8 - 1)));
-    auto cmp = detail::cmp_ne<U, V::padded, MS>(static_cast<US>(bits & sign_mask), US{});
-    return detail::make_mask<typename V::mask_type>(cmp);
+    return typename V::mask_type([&](auto ic) {
+        constexpr simd_size_type i = decltype(ic)::value;
+        const U bits = std::bit_cast<U>(x[i]);
+        return (bits & (U(1) << (sizeof(T) * 8 - 1))) != U(0);
+    });
 }
 
 #define MYLIB_SIMD_MATH_PRED(NAME, OP) \

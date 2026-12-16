@@ -8,7 +8,10 @@ add_rules("mode.debug", "mode.release")
 set_languages("c++23")
 
 local warning_flags = {"-Wall", "-Wextra"}
-if is_plat("linux") or is_plat("macosx") then
+if is_plat("windows") then
+    -- MSVC (and clang-cl) syntax.
+    warning_flags = {"/W4", "/permissive-"}
+elseif is_plat("linux") or is_plat("macosx") then
     -- Wide vector types are passed by value internally; the ABI warnings
     -- GCC emits for them are harmless.
     table.insert(warning_flags, "-Wno-psabi")

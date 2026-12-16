@@ -26,6 +26,15 @@
 
 #include <mylib/simd/scalar_api.hpp>
 
+// GCC/Clang expose GNU vector extensions; MSVC cl.exe does not.  On MSVC the
+// storage types fall back to std::array and element-wise operations are
+// implemented as inline loops (which MSVC auto-vectorizes).
+#if (defined(_MSC_VER) && !defined(__clang__)) || defined(MYLIB_NO_GCC_VECTOR_EXT)
+#  define MYLIB_HAS_GCC_VECTOR_EXT 0
+#else
+#  define MYLIB_HAS_GCC_VECTOR_EXT 1
+#endif
+
 namespace mylib {
 
 template<class T, class Abi>
@@ -119,9 +128,9 @@ constexpr std::size_t bit_ceil(std::size_t x) noexcept {
 #ifndef MYLIB_NATIVE_VECTOR_BYTES
 #  if defined(__AVX512F__)
 inline constexpr std::size_t native_vector_bytes = 64;
-#  elif defined(__AVX__)
+#  elif defined(__AVX__) || defined(__AVX2__)
 inline constexpr std::size_t native_vector_bytes = 32;
-#  elif defined(__aarch64__) || defined(__ARM_NEON) || defined(__SSE2__)
+#  elif defined(__aarch64__) || defined(_M_ARM64) || defined(__ARM_NEON) || defined(__SSE2__) || defined(_M_X64)
 inline constexpr std::size_t native_vector_bytes = 16;
 #  else
 inline constexpr std::size_t native_vector_bytes = 16;
@@ -150,7 +159,10 @@ inline constexpr bool is_vectorizable_v =
 template<std::size_t Bytes>
 using integer_from_fallback = typename integer_from_impl<Bytes>::type;
 
-// Raw GCC/Clang vector type.  N must be a power of two.
+// Storage type for N lanes of T.  N must be a power of two.
+//   GCC/Clang: a GNU vector extension type (true SIMD registers).
+//   MSVC:      std::array<T, N> (element-wise operations are inline loops).
+#if MYLIB_HAS_GCC_VECTOR_EXT
 template<class T, std::size_t N>
 struct vector_of {
     // Note: GCC ignores vector_size on a dependent type alias (using), but
@@ -159,23 +171,94 @@ struct vector_of {
 };
 template<class T, std::size_t N>
 using vector_t = typename vector_of<T, N>::type;
+#else
+template<class T, std::size_t N>
+using vector_t = std::array<T, N>;
+#endif
 
 // Convert between vector registers and arrays; both are used to keep all
 // operations constexpr-friendly and free of uninitialised padding lanes.
 template<class V, class T, std::size_t N>
 constexpr V vector_from_array(const std::array<T, N>& a) noexcept {
-    return std::bit_cast<V>(a);
+    if constexpr (std::is_same_v<V, std::array<T, N>>) {
+        return a;
+    } else {
+        return std::bit_cast<V>(a);
+    }
 }
 template<class V, class T, std::size_t N>
 constexpr std::array<T, N> vector_to_array(const V& v) noexcept {
-    return std::bit_cast<std::array<T, N>>(v);
+    if constexpr (std::is_same_v<V, std::array<T, N>>) {
+        return v;
+    } else {
+        return std::bit_cast<std::array<T, N>>(v);
+    }
 }
 template<class V, class T, std::size_t N>
 constexpr V splat(T value) noexcept {
     std::array<T, N> a{};
     for (std::size_t i = 0; i < N; ++i) a[i] = value;
-    return std::bit_cast<V>(a);
+    return vector_from_array<V>(a);
 }
+
+// ---------------------------------------------------------------------------
+// Element-wise storage operations
+// ---------------------------------------------------------------------------
+#if MYLIB_HAS_GCC_VECTOR_EXT
+// Raw GNU vector types are aliases through a dependent type, so parameter
+// deduction through vector_t<T, N> does not work; deduce the storage type
+// itself instead.
+#define MYLIB_SIMD_STORAGE_BINARY(NAME, OP) \
+    template<class V> \
+    constexpr V NAME(const V& a, const V& b) noexcept { \
+        return a OP b; \
+    }
+#else
+#define MYLIB_SIMD_STORAGE_BINARY(NAME, OP) \
+    template<class T, std::size_t N> \
+    constexpr std::array<T, N> NAME(const std::array<T, N>& a, \
+                                    const std::array<T, N>& b) noexcept { \
+        std::array<T, N> r{}; \
+        for (std::size_t i = 0; i < N; ++i) r[i] = static_cast<T>(a[i] OP b[i]); \
+        return r; \
+    }
+#endif
+
+MYLIB_SIMD_STORAGE_BINARY(store_add, +)
+MYLIB_SIMD_STORAGE_BINARY(store_sub, -)
+MYLIB_SIMD_STORAGE_BINARY(store_mul, *)
+MYLIB_SIMD_STORAGE_BINARY(store_div, /)
+MYLIB_SIMD_STORAGE_BINARY(store_bit_and, &)
+MYLIB_SIMD_STORAGE_BINARY(store_bit_or, |)
+MYLIB_SIMD_STORAGE_BINARY(store_bit_xor, ^)
+MYLIB_SIMD_STORAGE_BINARY(store_shl, <<)
+MYLIB_SIMD_STORAGE_BINARY(store_shr, >>)
+
+#undef MYLIB_SIMD_STORAGE_BINARY
+
+#if MYLIB_HAS_GCC_VECTOR_EXT
+template<class V>
+constexpr V store_not(const V& a) noexcept {
+    return ~a;
+}
+template<class V>
+constexpr V store_neg(const V& a) noexcept {
+    return -a;
+}
+#else
+template<class T, std::size_t N>
+constexpr std::array<T, N> store_not(const std::array<T, N>& a) noexcept {
+    std::array<T, N> r{};
+    for (std::size_t i = 0; i < N; ++i) r[i] = static_cast<T>(~a[i]);
+    return r;
+}
+template<class T, std::size_t N>
+constexpr std::array<T, N> store_neg(const std::array<T, N>& a) noexcept {
+    std::array<T, N> r{};
+    for (std::size_t i = 0; i < N; ++i) r[i] = static_cast<T>(-a[i]);
+    return r;
+}
+#endif
 
 template<class Abi>
 inline constexpr bool is_abi_bytes_v = false;
@@ -233,36 +316,37 @@ template<std::size_t Bytes, class Abi>
 using mask_storage_t =
     vector_t<integer_from_fallback<Bytes>, mask_padded_v<Bytes, Abi>>;
 
-// Comparison of vector registers yields a signed integer vector with the same
-// total size and lane width.  Reinterpret it as the mask storage type.
-template<class T, std::size_t N>
-using vec_cmp_t = decltype(std::declval<vector_t<T, N>>() <
-                          std::declval<vector_t<T, N>>());
+// Comparison of storage elements.  On GCC/Clang the vector comparison
+// produces a mask with all bits set in matching lanes; on MSVC the loop
+// writes the same all-ones / zero representation.
+#if MYLIB_HAS_GCC_VECTOR_EXT
+#define MYLIB_SIMD_DEFINE_CMP(NAME, OP) \
+    template<class T, std::size_t N, class MaskStorage> \
+    constexpr MaskStorage NAME(const vector_t<T, N>& a, \
+                               const vector_t<T, N>& b) noexcept { \
+        return std::bit_cast<MaskStorage>(a OP b); \
+    }
+#else
+#define MYLIB_SIMD_DEFINE_CMP(NAME, OP) \
+    template<class T, std::size_t N, class MaskStorage> \
+    constexpr MaskStorage NAME(const vector_t<T, N>& a, \
+                               const vector_t<T, N>& b) noexcept { \
+        using lane = typename MaskStorage::value_type; \
+        MaskStorage r{}; \
+        for (std::size_t i = 0; i < N; ++i) \
+            r[i] = (a[i] OP b[i]) ? static_cast<lane>(~lane(0)) : lane(0); \
+        return r; \
+    }
+#endif
 
-template<class T, std::size_t N, class MaskStorage>
-constexpr MaskStorage cmp_lt(const vector_t<T, N>& a, const vector_t<T, N>& b) noexcept {
-    return std::bit_cast<MaskStorage>(a < b);
-}
-template<class T, std::size_t N, class MaskStorage>
-constexpr MaskStorage cmp_le(const vector_t<T, N>& a, const vector_t<T, N>& b) noexcept {
-    return std::bit_cast<MaskStorage>(a <= b);
-}
-template<class T, std::size_t N, class MaskStorage>
-constexpr MaskStorage cmp_gt(const vector_t<T, N>& a, const vector_t<T, N>& b) noexcept {
-    return std::bit_cast<MaskStorage>(a > b);
-}
-template<class T, std::size_t N, class MaskStorage>
-constexpr MaskStorage cmp_ge(const vector_t<T, N>& a, const vector_t<T, N>& b) noexcept {
-    return std::bit_cast<MaskStorage>(a >= b);
-}
-template<class T, std::size_t N, class MaskStorage>
-constexpr MaskStorage cmp_eq(const vector_t<T, N>& a, const vector_t<T, N>& b) noexcept {
-    return std::bit_cast<MaskStorage>(a == b);
-}
-template<class T, std::size_t N, class MaskStorage>
-constexpr MaskStorage cmp_ne(const vector_t<T, N>& a, const vector_t<T, N>& b) noexcept {
-    return std::bit_cast<MaskStorage>(a != b);
-}
+MYLIB_SIMD_DEFINE_CMP(cmp_lt, <)
+MYLIB_SIMD_DEFINE_CMP(cmp_le, <=)
+MYLIB_SIMD_DEFINE_CMP(cmp_gt, >)
+MYLIB_SIMD_DEFINE_CMP(cmp_ge, >=)
+MYLIB_SIMD_DEFINE_CMP(cmp_eq, ==)
+MYLIB_SIMD_DEFINE_CMP(cmp_ne, !=)
+
+#undef MYLIB_SIMD_DEFINE_CMP
 
 // Value-preserving conversion, as defined in [simd.general].
 template<class From, class To>

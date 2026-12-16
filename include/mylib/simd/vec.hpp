@@ -63,7 +63,7 @@ constexpr typename V::storage_type build_vec_ci_impl(G& gen, std::index_sequence
     ((arr[I] = static_cast<T>(gen(
           std::integral_constant<simd_size_type, static_cast<simd_size_type>(I)>{}))),
      ...);
-    return std::bit_cast<typename V::storage_type>(arr);
+    return vector_from_array<typename V::storage_type>(arr);
 }
 
 template<class V, class G>
@@ -76,7 +76,7 @@ constexpr typename V::storage_type build_vec_rt(Fn&& fn) {
     using T = typename V::value_type;
     std::array<T, V::padded> arr{};
     for (std::size_t i = 0; i < V::width; ++i) arr[i] = static_cast<T>(fn(i));
-    return std::bit_cast<typename V::storage_type>(arr);
+    return vector_from_array<typename V::storage_type>(arr);
 }
 
 // Contiguous, sized range usable as a vector source.
@@ -158,7 +158,7 @@ constexpr typename V::storage_type convert_vec_ci(const G& src, std::index_seque
     using T = typename V::value_type;
     std::array<T, V::padded> arr{};
     ((arr[I] = static_cast<T>(src[static_cast<simd_size_type>(I)])), ...);
-    return std::bit_cast<typename V::storage_type>(arr);
+    return vector_from_array<typename V::storage_type>(arr);
 }
 
 // Integer division / modulo are delegated to the scalar fallback library.
@@ -177,18 +177,32 @@ constexpr vector_t<T, N> scalar_divmod(const vector_t<T, N>& a, const vector_t<T
         else
             scalar::divide(aa.data(), bb.data(), rr.data(), W);
     }
-    return std::bit_cast<vector_t<T, N>>(rr);
+    return vector_from_array<vector_t<T, N>>(rr);
 }
 
 template<class T, class Abi>
 constexpr vec_storage_t<T, Abi> bitselect_vec(
     typename basic_mask<sizeof(T), Abi>::storage_type mask, vec_storage_t<T, Abi> a,
     vec_storage_t<T, Abi> b) noexcept {
+#if MYLIB_HAS_GCC_VECTOR_EXT
     using MS = typename basic_mask<sizeof(T), Abi>::storage_type;
     auto ma = std::bit_cast<MS>(a);
     auto mb = std::bit_cast<MS>(b);
     MS r = (mask & ma) | (~mask & mb);
     return std::bit_cast<vec_storage_t<T, Abi>>(r);
+#else
+    using VS = vec_storage_t<T, Abi>;
+    constexpr std::size_t bytes = sizeof(VS);
+    auto mb = std::bit_cast<std::array<unsigned char, bytes>>(mask);
+    auto ab = std::bit_cast<std::array<unsigned char, bytes>>(a);
+    auto bb = std::bit_cast<std::array<unsigned char, bytes>>(b);
+    std::array<unsigned char, bytes> r{};
+    for (std::size_t i = 0; i < bytes; ++i) {
+        r[i] = static_cast<unsigned char>((mb[i] & ab[i]) |
+                                          (static_cast<unsigned char>(~mb[i]) & bb[i]));
+    }
+    return std::bit_cast<VS>(r);
+#endif
 }
 
 } // namespace detail
@@ -276,7 +290,7 @@ public:
 
     // [simd.subscr]
     constexpr value_type operator[](simd_size_type i) const {
-        return std::bit_cast<std::array<T, padded>>(data_)[static_cast<std::size_t>(i)];
+        return detail::vector_to_array<storage_type, T, padded>(data_)[static_cast<std::size_t>(i)];
     }
 
     template<simd_integral_vec I>
@@ -287,7 +301,7 @@ public:
     constexpr basic_vec& operator++() noexcept
         requires requires(T a) { ++a; }
     {
-        data_ = data_ + detail::splat<storage_type, T, padded>(T(1));
+        data_ = detail::store_add(data_, detail::splat<storage_type, T, padded>(T(1)));
         return *this;
     }
     constexpr basic_vec operator++(int) noexcept
@@ -300,7 +314,7 @@ public:
     constexpr basic_vec& operator--() noexcept
         requires requires(T a) { --a; }
     {
-        data_ = data_ - detail::splat<storage_type, T, padded>(T(1));
+        data_ = detail::store_sub(data_, detail::splat<storage_type, T, padded>(T(1)));
         return *this;
     }
     constexpr basic_vec operator--(int) noexcept
@@ -318,7 +332,7 @@ public:
     constexpr basic_vec operator~() const noexcept
         requires requires(const T a) { ~a; }
     {
-        return from_storage(~data_);
+        return from_storage(detail::store_not(data_));
     }
     constexpr basic_vec operator+() const noexcept
         requires requires(const T a) { +a; }
@@ -328,24 +342,24 @@ public:
     constexpr basic_vec operator-() const noexcept
         requires requires(const T a) { -a; }
     {
-        return from_storage(storage_type{} - data_);
+        return from_storage(detail::store_neg(data_));
     }
 
     // [simd.binary] binary operators
     friend constexpr basic_vec operator+(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a + b; }
     {
-        return from_storage(lhs.data_ + rhs.data_);
+        return from_storage(detail::store_add(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator-(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a - b; }
     {
-        return from_storage(lhs.data_ - rhs.data_);
+        return from_storage(detail::store_sub(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator*(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a * b; }
     {
-        return from_storage(lhs.data_ * rhs.data_);
+        return from_storage(detail::store_mul(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator/(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a / b; }
@@ -353,7 +367,7 @@ public:
         if constexpr (std::is_integral_v<T>) {
             return from_storage(detail::scalar_divmod<T, width, padded>(lhs.data_, rhs.data_, false));
         } else {
-            return from_storage(lhs.data_ / rhs.data_);
+            return from_storage(detail::store_div(lhs.data_, rhs.data_));
         }
     }
     friend constexpr basic_vec operator%(const basic_vec& lhs, const basic_vec& rhs) noexcept
@@ -368,37 +382,37 @@ public:
     friend constexpr basic_vec operator&(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a & b; }
     {
-        return from_storage(lhs.data_ & rhs.data_);
+        return from_storage(detail::store_bit_and(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator|(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a | b; }
     {
-        return from_storage(lhs.data_ | rhs.data_);
+        return from_storage(detail::store_bit_or(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator^(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a ^ b; }
     {
-        return from_storage(lhs.data_ ^ rhs.data_);
+        return from_storage(detail::store_bit_xor(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator<<(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a << b; }
     {
-        return from_storage(lhs.data_ << rhs.data_);
+        return from_storage(detail::store_shl(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator>>(const basic_vec& lhs, const basic_vec& rhs) noexcept
         requires requires(T a, T b) { a >> b; }
     {
-        return from_storage(lhs.data_ >> rhs.data_);
+        return from_storage(detail::store_shr(lhs.data_, rhs.data_));
     }
     friend constexpr basic_vec operator<<(const basic_vec& lhs, simd_size_type n) noexcept
         requires requires(T a, simd_size_type b) { a << b; }
     {
-        return from_storage(lhs.data_ << detail::splat<storage_type, T, padded>(static_cast<T>(n)));
+        return from_storage(detail::store_shl(lhs.data_, detail::splat<storage_type, T, padded>(static_cast<T>(n))));
     }
     friend constexpr basic_vec operator>>(const basic_vec& lhs, simd_size_type n) noexcept
         requires requires(T a, simd_size_type b) { a >> b; }
     {
-        return from_storage(lhs.data_ >> detail::splat<storage_type, T, padded>(static_cast<T>(n)));
+        return from_storage(detail::store_shr(lhs.data_, detail::splat<storage_type, T, padded>(static_cast<T>(n))));
     }
 
     // [simd.cassign]

@@ -6,8 +6,9 @@
 
 ## 特性
 
-- **目标平台**：x86_64 与 AArch64（在本地 x86_64 GCC 16 / Clang 23 以及
-  AArch64 GCC 15 + QEMU 下全部测试通过；CI 另含原生 ARM64 runner）。
+- **目标平台**：x86_64 与 AArch64，支持 GCC、Clang 与 MSVC（Windows x64 / WoA）。
+  本地 x86_64 GCC 16 / Clang 23 以及 AArch64 GCC 15 + QEMU 下全部测试通过；
+  CI 另含原生 ARM64 runner 与 Windows x64 / Windows on Arm runner。
 - **构建系统**：[xmake](https://xmake.io)。头文件库目标为 `mylib_simd`，
   scalar fallback 静态库目标为 `mylib_scalar`，示例程序为 `my-simd`，
   测试程序为 `my-simd-tests`。
@@ -15,8 +16,10 @@
   `mylib::basic_vec`、`mylib::basic_mask`、`mylib::select`）。
 - **SIMD 内联 + 标量回退分离**：
   - 可 SIMD 化的逐元素运算（算术、位运算、比较、select、mask 运算等）
-    全部在头文件中通过 GCC/Clang 向量扩展内联实现，编译器会生成
-    SSE/AVX/NEON 指令。
+    全部在头文件中内联实现：GCC/Clang 下通过向量扩展生成
+    SSE/AVX/NEON 指令；MSVC 下（不支持 GNU 向量扩展）使用
+    `std::array` 存储和逐元素内联循环，由 MSVC 自动向量化。
+    也可定义 `MYLIB_NO_GCC_VECTOR_EXT` 强制使用该可移植后端。
   - 无法用 SIMD 指令表达的部分放在独立静态库 `libmylib_scalar.a`
     （`src/scalar.cpp`，接口见 `include/mylib/simd/scalar_api.hpp`）：
     超越函数（`sin`/`cos`/`exp`/`log`/`pow`/`erf`/... ）、
@@ -147,6 +150,7 @@ tests/                            自研轻量测试框架与测试集
 | `linux-x86_64` | ubuntu-latest (x86_64) | GCC baseline / AVX2 / AVX-512（仅编译）、Clang baseline |
 | `linux-aarch64-native` | ubuntu-24.04-arm (AArch64) | GCC、Clang |
 | `linux-aarch64-cross` | ubuntu-latest (x86_64) | `aarch64-linux-gnu-g++` 交叉编译 + `qemu-aarch64` 运行 |
+| `windows` | windows-latest / windows-11-arm | MSVC，x64 与 ARM64（WoA） |
 
 ## 测试
 
