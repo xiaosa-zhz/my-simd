@@ -64,6 +64,10 @@ inline constexpr bool is_stateless_idxmap_v =
     std::is_empty_v<std::remove_cvref_t<IdxMap>> &&
     std::is_default_constructible_v<std::remove_cvref_t<IdxMap>>;
 
+template<simd_size_type N, class V>
+inline constexpr simd_size_type static_permute_width_v =
+    (N == 0 ? static_cast<simd_size_type>(V::width) : N);
+
 } // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -72,9 +76,9 @@ inline constexpr bool is_stateless_idxmap_v =
 template<simd_size_type N = 0, class V, class IdxMap>
     requires ((simd_vec_type<V> || simd_mask_type<V>) &&
               !simd_integral_vec<std::remove_cvref_t<IdxMap>>)
-constexpr resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V>
+constexpr resize_t<detail::static_permute_width_v<N, V>, V>
 permute(const V& v, IdxMap&& idxmap) {
-    using R = resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V>;
+    using R = resize_t<detail::static_permute_width_v<N, V>, V>;
     using M = std::remove_cvref_t<IdxMap>;
     if constexpr (detail::is_stateless_idxmap_v<IdxMap>) {
         // Reconstruct the stateless index map from its type so that the
@@ -87,7 +91,7 @@ permute(const V& v, IdxMap&& idxmap) {
             } else if constexpr (src == uninit_element) {
                 return typename V::value_type{};
             } else {
-                static_assert(src >= 0 && src < static_cast<simd_size_type>(V::size()),
+                static_assert(src >= 0 && src < static_cast<simd_size_type>(V::width),
                               "static permute source index out of range");
                 return v[src];
             }
