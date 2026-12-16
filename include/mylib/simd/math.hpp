@@ -125,6 +125,15 @@ constexpr V math_ternary(const V& a, const V& b, const V& c, Kernel kernel, CFn 
 }
 
 template<class T>
+constexpr T round_value(T x) noexcept {
+    const T t = x < T(0) ? -std::floor(-x) : std::floor(x);
+    const T frac = x - t;
+    if (frac >= T(0.5)) return t + T(1);
+    if (frac <= T(-0.5)) return t - T(1);
+    return t;
+}
+
+template<class T>
 constexpr int scalar_fpclassify(T x) noexcept {
     if (x != x) return FP_NAN;
     if (x == T(0)) return FP_ZERO;
@@ -177,9 +186,17 @@ MYLIB_SIMD_MATH_UNARY(ceil)
 MYLIB_SIMD_MATH_UNARY(floor)
 MYLIB_SIMD_MATH_UNARY(nearbyint)
 MYLIB_SIMD_MATH_UNARY(rint)
-MYLIB_SIMD_MATH_UNARY(round)
 MYLIB_SIMD_MATH_UNARY(trunc)
 MYLIB_SIMD_MATH_UNARY(fabs)
+
+// round() is implemented without relying on the C runtime's round().
+template<simd_floating_point V>
+constexpr V round(const V& x) {
+    return detail::math_unary(
+        x,
+        [](const auto* in, auto* out, std::size_t n) { scalar::round(in, out, n); },
+        [](auto value) { return detail::round_value(value); });
+}
 MYLIB_SIMD_MATH_UNARY(sqrt)
 
 #undef MYLIB_SIMD_MATH_UNARY

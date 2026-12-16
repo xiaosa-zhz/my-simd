@@ -19,6 +19,17 @@ namespace {
 template<class T>
 inline T from_double(double v) noexcept { return static_cast<T>(v); }
 
+// Avoid depending on the C runtime's round() implementation (MSVC on ARM64
+// miscompiles std::round for halfway cases in some builds).
+template<class T>
+inline T scalar_round_impl(T x) noexcept {
+    const T t = std::trunc(x);
+    const T frac = x - t;
+    if (frac >= T(0.5)) return t + T(1);
+    if (frac <= T(-0.5)) return t - T(1);
+    return t;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -105,7 +116,7 @@ MYLIB_SCALAR_UNARY_IMPL(ceil, std::ceil(in[i]))
 MYLIB_SCALAR_UNARY_IMPL(floor, std::floor(in[i]))
 MYLIB_SCALAR_UNARY_IMPL(nearbyint, std::nearbyint(in[i]))
 MYLIB_SCALAR_UNARY_IMPL(rint, std::rint(in[i]))
-MYLIB_SCALAR_UNARY_IMPL(round, std::round(in[i]))
+MYLIB_SCALAR_UNARY_IMPL(round, scalar_round_impl(in[i]))
 MYLIB_SCALAR_UNARY_IMPL(trunc, std::trunc(in[i]))
 MYLIB_SCALAR_UNARY_IMPL(fabs, std::fabs(in[i]))
 MYLIB_SCALAR_UNARY_IMPL(sqrt, std::sqrt(in[i]))
@@ -161,8 +172,8 @@ MYLIB_SCALAR_TERNARY_IMPL(hypot3, std::hypot(a[i], b[i], c[i]))
 MYLIB_SCALAR_SIDE_IMPL(ilogb, int, std::ilogb(in[i]))
 MYLIB_SCALAR_SIDE_IMPL(lrint, long, std::lrint(in[i]))
 MYLIB_SCALAR_SIDE_IMPL(llrint, long long, std::llrint(in[i]))
-MYLIB_SCALAR_SIDE_IMPL(lround, long, std::lround(in[i]))
-MYLIB_SCALAR_SIDE_IMPL(llround, long long, std::llround(in[i]))
+MYLIB_SCALAR_SIDE_IMPL(lround, long, static_cast<long>(scalar_round_impl(in[i])))
+MYLIB_SCALAR_SIDE_IMPL(llround, long long, static_cast<long long>(scalar_round_impl(in[i])))
 MYLIB_SCALAR_SIDE_IMPL(fpclassify, int, std::fpclassify(in[i]))
 
 #undef MYLIB_SCALAR_SIDE_IMPL
