@@ -85,25 +85,38 @@ template<simd_size_type N = 0, class V, class IdxMap>
 constexpr auto permute(const V& v, IdxMap&& idxmap)
     -> resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V> {
     using R = resize_t<(N == 0 ? static_cast<simd_size_type>(V::size()) : N), V>;
-    return R([&](auto ic) {
-        constexpr simd_size_type i = decltype(ic)::value;
-        constexpr simd_size_type src = [&] {
-            if constexpr (detail::is_stateless_idxmap_v<IdxMap>) {
-                return detail::static_source_index_type<i, V, std::remove_cvref_t<IdxMap>>();
+    using M = std::remove_cvref_t<IdxMap>;
+    if constexpr (detail::is_stateless_idxmap_v<IdxMap>) {
+        // Reconstruct the stateless index map from its type so that the
+        // source index is a constant expression even on GCC 13 / Clang 18.
+        return R([&v](auto ic) {
+            constexpr simd_size_type i = decltype(ic)::value;
+            constexpr simd_size_type src = detail::static_source_index_type<i, V, M>();
+            if constexpr (src == zero_element) {
+                return typename V::value_type{};
+            } else if constexpr (src == uninit_element) {
+                return typename V::value_type{};
             } else {
-                return detail::static_source_index<i, V>(idxmap);
+                static_assert(src >= 0 && src < static_cast<simd_size_type>(V::size()),
+                              "static permute source index out of range");
+                return v[src];
             }
-        }();
-        if constexpr (src == zero_element) {
-            return typename V::value_type{};
-        } else if constexpr (src == uninit_element) {
-            return typename V::value_type{};
-        } else {
-            static_assert(src >= 0 && src < static_cast<simd_size_type>(V::size()),
-                          "static permute source index out of range");
-            return v[src];
-        }
-    });
+        });
+    } else {
+        return R([&v, &idxmap](auto ic) {
+            constexpr simd_size_type i = decltype(ic)::value;
+            constexpr simd_size_type src = detail::static_source_index<i, V>(idxmap);
+            if constexpr (src == zero_element) {
+                return typename V::value_type{};
+            } else if constexpr (src == uninit_element) {
+                return typename V::value_type{};
+            } else {
+                static_assert(src >= 0 && src < static_cast<simd_size_type>(V::size()),
+                              "static permute source index out of range");
+                return v[src];
+            }
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
