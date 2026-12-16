@@ -1,0 +1,1 @@
+-- Add test targets here and let main xmake.lua reference this file
