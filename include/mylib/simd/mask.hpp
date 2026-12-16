@@ -99,9 +99,7 @@ public:
               [&x](std::size_t i) { return x[static_cast<simd_size_type>(i)]; })) {}
 
     template<class G>
-        requires requires(G& g, std::integral_constant<simd_size_type, 0> i) {
-            { g(i) } -> std::convertible_to<bool>;
-        }
+        requires (detail::valid_mask_generator<G, width>)
     constexpr explicit basic_mask(G&& gen)
         : data_(detail::build_mask_ci<basic_mask>(
               [&gen](auto i) { return static_cast<bool>(gen(i)); })) {}

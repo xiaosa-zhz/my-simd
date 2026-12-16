@@ -15,6 +15,47 @@ namespace mylib {
 // Traits and concepts
 // ---------------------------------------------------------------------------
 namespace detail {
+template<class G, class T, class Arg, class = void>
+struct generator_callable : std::false_type {};
+template<class G, class T, class Arg>
+struct generator_callable<
+    G, T, Arg,
+    std::void_t<decltype(static_cast<T>(std::declval<G&>()(std::declval<Arg>())))>>
+    : std::true_type {};
+
+template<class G, class T, std::size_t... I>
+consteval bool generator_ok_impl(std::index_sequence<I...>) {
+    return (generator_callable<
+                std::remove_cvref_t<G>, T,
+                std::integral_constant<simd_size_type, static_cast<simd_size_type>(I)>>::value &&
+            ...);
+}
+
+template<class G, class T, std::size_t N>
+concept valid_vec_generator = generator_ok_impl<G, T>(std::make_index_sequence<N>{});
+
+template<class G, class Arg, class = void>
+struct mask_generator_callable : std::false_type {};
+template<class G, class Arg>
+struct mask_generator_callable<
+    G, Arg,
+    std::void_t<decltype(std::declval<G&>()(std::declval<Arg>()))>>
+    : std::bool_constant<std::convertible_to<
+          decltype(std::declval<G&>()(std::declval<Arg>())), bool>> {};
+
+template<class G, std::size_t... I>
+consteval bool mask_generator_ok_impl(std::index_sequence<I...>) {
+    return (mask_generator_callable<
+                std::remove_cvref_t<G>,
+                std::integral_constant<simd_size_type, static_cast<simd_size_type>(I)>>::value &&
+            ...);
+}
+
+template<class G, std::size_t N>
+concept valid_mask_generator = mask_generator_ok_impl<G>(std::make_index_sequence<N>{});
+} // namespace detail
+
+namespace detail {
 template<class V>
 struct simd_vec_traits : std::false_type {};
 template<class T, class Abi>

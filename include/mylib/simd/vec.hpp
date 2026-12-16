@@ -34,28 +34,6 @@ constexpr M make_mask(typename M::storage_type s) noexcept {
     return m;
 }
 
-template<class G, class T, std::size_t... I>
-consteval bool generator_ok_impl(std::index_sequence<I...>) {
-    return (requires(std::remove_cvref_t<G>& g) {
-        { static_cast<T>(g(std::integral_constant<simd_size_type,
-                                                  static_cast<simd_size_type>(I)>{})) };
-    } && ...);
-}
-
-template<class G, class T, std::size_t N>
-concept valid_vec_generator = generator_ok_impl<G, T>(std::make_index_sequence<N>{});
-
-template<class G, class T, std::size_t... I>
-consteval bool mask_generator_ok_impl(std::index_sequence<I...>) {
-    return (requires(std::remove_cvref_t<G>& g) {
-        { g(std::integral_constant<simd_size_type, static_cast<simd_size_type>(I)>{}) } ->
-            std::convertible_to<bool>;
-    } && ...);
-}
-
-template<class G, std::size_t N>
-concept valid_mask_generator = mask_generator_ok_impl<G>(std::make_index_sequence<N>{});
-
 template<class V, class G, std::size_t... I>
 constexpr typename V::storage_type build_vec_ci_impl(G& gen, std::index_sequence<I...>) {
     using T = typename V::value_type;
