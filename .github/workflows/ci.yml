@@ -29,6 +29,11 @@ jobs:
             run_tests: true
           - compiler: gcc
             toolchain: gcc
+            isa: portable-fallback
+            cxxflags: "-DMYLIB_NO_INTRINSICS"
+            run_tests: true
+          - compiler: gcc
+            toolchain: gcc
             isa: avx2
             cxxflags: "-mavx2"
             run_tests: true

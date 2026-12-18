@@ -2,6 +2,7 @@
 #ifndef MYLIB_SIMD_LOADSTORE_HPP
 #define MYLIB_SIMD_LOADSTORE_HPP 1
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -49,12 +50,42 @@ constexpr V load_range_impl(R&& r, const typename V::mask_type& mask, flags<Flag
     using U = load_range_value_t<R>;
     const std::size_t n = static_cast<std::size_t>(std::ranges::size(r));
     const U* ptr = std::ranges::data(r);
-    return V([&](auto ic) {
-        constexpr simd_size_type i = decltype(ic)::value;
-        if (!mask[i]) return T();
-        if (static_cast<std::size_t>(i) >= n) return T();
-        return static_cast<T>(ptr[i]);
-    });
+    if (std::is_constant_evaluated()) {
+        return V([&](auto ic) {
+            constexpr simd_size_type i = decltype(ic)::value;
+            if (!mask[i]) return T();
+            if (static_cast<std::size_t>(i) >= n) return T();
+            return static_cast<T>(ptr[i]);
+        });
+    }
+#if MYLIB_HAS_INTRINSICS
+    if constexpr (intrin_supported_v<T>) {
+        constexpr std::size_t width = V::width;
+        constexpr std::size_t padded = V::padded;
+        if constexpr (std::is_same_v<std::remove_cv_t<U>, T>) {
+            auto storage = intrin::load_lanes<T, padded>(ptr, std::min(n, width));
+            if (!all_of(mask)) {
+                const vector_t<T, padded> zero{};
+                storage = store_bitselect(
+                    mask_access<typename V::mask_type>::raw(mask), storage, zero);
+            }
+            return make_vec<V>(storage);
+        } else {
+            std::array<T, padded> arr{};
+            const std::size_t count = std::min(n, width);
+            for (std::size_t i = 0; i < count; ++i)
+                if (mask[static_cast<simd_size_type>(i)])
+                    arr[i] = static_cast<T>(ptr[i]);
+            return make_vec<V>(intrin::load_lanes<T, padded>(arr.data(), width));
+        }
+    }
+#endif
+    // Runtime path for element types outside the intrinsic backend.
+    std::array<T, V::padded> arr{};
+    const std::size_t count = std::min(n, V::width);
+    for (std::size_t i = 0; i < count; ++i)
+        if (mask[static_cast<simd_size_type>(i)]) arr[i] = static_cast<T>(ptr[i]);
+    return make_vec<V>(vector_from_array<typename V::storage_type>(arr));
 }
 
 template<class V, class R, class... Flags>
@@ -67,10 +98,33 @@ template<class T, class Abi, class R, class... Flags>
 constexpr void store_range_impl(const basic_vec<T, Abi>& v, R&& r,
                                 const typename basic_vec<T, Abi>::mask_type& mask,
                                 flags<Flags...>) {
+    using V = basic_vec<T, Abi>;
     using U = load_range_value_t<R>;
     const std::size_t n = static_cast<std::size_t>(std::ranges::size(r));
     auto ptr = std::ranges::data(r);
-    for (std::size_t i = 0; i < basic_vec<T, Abi>::width; ++i) {
+    if (!std::is_constant_evaluated()) {
+#if MYLIB_HAS_INTRINSICS
+        if constexpr (intrin_supported_v<T>) {
+            constexpr std::size_t width = V::width;
+            constexpr std::size_t padded = V::padded;
+            const std::size_t count = std::min(n, width);
+            if constexpr (std::is_same_v<std::remove_cv_t<U>, T>) {
+                if (all_of(mask)) {
+                    intrin::store_lanes<T, padded>(vec_access<V>::raw(v), ptr, count);
+                    return;
+                }
+            }
+            std::array<T, padded> tmp{};
+            intrin::store_lanes<T, padded>(vec_access<V>::raw(v), tmp.data(), width);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!mask[static_cast<simd_size_type>(i)]) continue;
+                ptr[i] = static_cast<U>(tmp[i]);
+            }
+            return;
+        }
+#endif
+    }
+    for (std::size_t i = 0; i < V::width; ++i) {
         if (!mask[static_cast<simd_size_type>(i)]) continue;
         if (i >= n) continue;
         ptr[i] = static_cast<U>(v[static_cast<simd_size_type>(i)]);

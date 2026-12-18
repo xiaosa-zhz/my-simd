@@ -162,25 +162,7 @@ template<class T, class Abi>
 constexpr vec_storage_t<T, Abi> bitselect_vec(
     typename basic_mask<sizeof(T), Abi>::storage_type mask, vec_storage_t<T, Abi> a,
     vec_storage_t<T, Abi> b) noexcept {
-#if MYLIB_HAS_GCC_VECTOR_EXT
-    using MS = typename basic_mask<sizeof(T), Abi>::storage_type;
-    auto ma = std::bit_cast<MS>(a);
-    auto mb = std::bit_cast<MS>(b);
-    MS r = (mask & ma) | (~mask & mb);
-    return std::bit_cast<vec_storage_t<T, Abi>>(r);
-#else
-    using VS = vec_storage_t<T, Abi>;
-    constexpr std::size_t bytes = sizeof(VS);
-    auto mb = std::bit_cast<std::array<unsigned char, bytes>>(mask);
-    auto ab = std::bit_cast<std::array<unsigned char, bytes>>(a);
-    auto bb = std::bit_cast<std::array<unsigned char, bytes>>(b);
-    std::array<unsigned char, bytes> r{};
-    for (std::size_t i = 0; i < bytes; ++i) {
-        r[i] = static_cast<unsigned char>((mb[i] & ab[i]) |
-                                          (static_cast<unsigned char>(~mb[i]) & bb[i]));
-    }
-    return std::bit_cast<VS>(r);
-#endif
+    return store_bitselect(mask, a, b);
 }
 
 } // namespace detail
@@ -354,7 +336,8 @@ public:
         if constexpr (std::is_integral_v<T>) {
             return from_storage(detail::scalar_divmod<T, width, padded>(lhs.data_, rhs.data_, true));
         } else {
-            return from_storage(lhs.data_ % rhs.data_);
+            static_assert(std::is_integral_v<T>, "simd % is only defined for integers");
+            return lhs;
         }
     }
     friend constexpr basic_vec operator&(const basic_vec& lhs, const basic_vec& rhs) noexcept
@@ -532,6 +515,13 @@ struct vec_access<basic_vec<T, Abi>> {
     static constexpr storage_type& raw(V& v) noexcept { return v.data_; }
     static constexpr const storage_type& raw(const V& v) noexcept { return v.data_; }
 };
+
+template<class V>
+constexpr V make_vec(typename V::storage_type s) noexcept {
+    V v{};
+    vec_access<V>::raw(v) = s;
+    return v;
+}
 } // namespace detail
 
 // CTAD guides

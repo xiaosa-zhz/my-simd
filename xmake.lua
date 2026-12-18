@@ -12,8 +12,8 @@ if is_plat("windows") then
     -- MSVC (and clang-cl) syntax.
     warning_flags = {"/W4", "/permissive-"}
 elseif is_plat("linux") or is_plat("macosx") then
-    -- Wide vector types are passed by value internally; the ABI warnings
-    -- GCC emits for them are harmless.
+    -- Over-aligned SIMD storage objects are passed by value internally; the
+    -- ABI notes GCC emits for them are harmless.
     table.insert(warning_flags, "-Wno-psabi")
 end
 

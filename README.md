@@ -14,12 +14,14 @@
   测试程序为 `my-simd-tests`。
 - **命名空间**：所有 API 位于 `mylib`（例如 `mylib::vec<float>`、
   `mylib::basic_vec`、`mylib::basic_mask`、`mylib::select`）。
-- **SIMD 内联 + 标量回退分离**：
-  - 可 SIMD 化的逐元素运算（算术、位运算、比较、select、mask 运算等）
-    全部在头文件中内联实现：GCC/Clang 下通过向量扩展生成
-    SSE/AVX/NEON 指令；MSVC 下（不支持 GNU 向量扩展）使用
-    `std::array` 存储和逐元素内联循环，由 MSVC 自动向量化。
-    也可定义 `MYLIB_NO_GCC_VECTOR_EXT` 强制使用该可移植后端。
+- **intrinsic 后端 + 标量回退分离**：
+  - 可 SIMD 化的逐元素运算（算术、位运算、移位、比较、select、mask 运算、
+    broadcast 与 load/store）全部在头文件中内联实现，底层使用硬件 intrinsic
+    函数而非编译器向量扩展：x86_64 上使用 SSE2，启用编译选项时自动使用
+    AVX/AVX2 与 AVX-512F；AArch64 与 Windows on Arm 上使用 NEON。
+    没有对应向量指令的元素类型或运算走可移植标量循环。
+    也可定义 `MYLIB_NO_INTRINSICS`（旧的 `MYLIB_NO_GCC_VECTOR_EXT` 仍作为别名）
+    强制使用该标量后端。
   - 无法用 SIMD 指令表达的部分放在独立静态库 `libmylib_scalar.a`
     （`src/scalar.cpp`，接口见 `include/mylib/simd/scalar_api.hpp`）：
     超越函数（`sin`/`cos`/`exp`/`log`/`pow`/`erf`/... ）、
@@ -126,6 +128,7 @@ int main() {
 ```
 include/mylib/simd.hpp            总入口
 include/mylib/simd/config.hpp     类型、ABI 标签、flags、traits
+include/mylib/simd/intrin.hpp     intrinsic 后端（x86 SSE2/AVX/AVX-512 与 AArch64 NEON）
 include/mylib/simd/traits.hpp     概念与 resize/rebind/alignment
 include/mylib/simd/iterator.hpp   simd_iterator
 include/mylib/simd/mask.hpp       basic_mask
@@ -147,7 +150,7 @@ tests/                            自研轻量测试框架与测试集
 
 | Job | 运行环境 | 编译器 / 工具 |
 | --- | --- | --- |
-| `linux-x86_64` | ubuntu-latest (x86_64) | GCC baseline / AVX2 / AVX-512（仅编译）、Clang baseline |
+| `linux-x86_64` | ubuntu-latest (x86_64) | GCC baseline / AVX2 / AVX-512（仅编译）/ 标量后端、Clang baseline |
 | `linux-aarch64-native` | ubuntu-24.04-arm (AArch64) | GCC、Clang |
 | `linux-aarch64-cross` | ubuntu-latest (x86_64) | `aarch64-linux-gnu-g++` 交叉编译 + `qemu-aarch64` 运行 |
 | `windows` | windows-latest / windows-11-arm | MSVC，x64 与 ARM64（WoA） |
@@ -156,5 +159,5 @@ tests/                            自研轻量测试框架与测试集
 
 测试使用 `tests/test_harness.hpp` 中的轻量框架（无第三方依赖）。
 运行 `xmake test` 或直接执行生成的测试二进制；当前共 60+ 个测试用例、
-1400+ 个断言，覆盖核心运算、mask、归约、load/store、permute、创建、
+2400+ 个断言，覆盖核心运算、mask、归约、load/store、permute、创建、
 位操作、数学函数、迭代器、constexpr 求值以及 scalar 库本身。
